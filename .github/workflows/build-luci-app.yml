@@ -181,7 +181,7 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: luci-app-tailscale ${{ github.ref_name }} (build${{ env.BUILD_NUM }})
           generate_release_notes: true
-          replace_assets: true
+          overwrite_files: true
           body: |
             **完整版本**: v${{ env.BASE_VER }} build${{ env.BUILD_NUM }}
 
@@ -194,6 +194,17 @@ jobs:
             ```
           files: release-assets/*.ipk
 
+      - name: Reset luci-latest pre-release
+        if: "!startsWith(github.ref, 'refs/tags/luci-v')"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view luci-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "删除旧的 luci-latest，只保留本次 ipk"
+            gh release delete luci-latest --repo "${{ github.repository }}" --yes
+          fi
+
       - name: Publish latest pre-release (main)
         if: "!startsWith(github.ref, 'refs/tags/luci-v')"
         uses: softprops/action-gh-release@v2
@@ -202,7 +213,7 @@ jobs:
           name: luci-app-tailscale (latest build)
           prerelease: true
           make_latest: false
-          replace_assets: true
+          overwrite_files: true
           body: |
             由 main 分支自动编译的开发版 ipk，可直接下载后手动安装。
 

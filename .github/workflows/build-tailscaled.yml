@@ -216,6 +216,19 @@ jobs:
     if: needs.resolve.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
+      - name: Remove existing Release before republish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "删除已有 Release ${TAG}，避免覆盖上传时出现 404"
+            gh release delete "$TAG" --repo "${{ github.repository }}" --yes
+          else
+            echo "尚无 Release ${TAG}，直接发布"
+          fi
+
       - name: Download all binaries
         uses: actions/download-artifact@v4
         with:
