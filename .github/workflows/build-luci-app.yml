@@ -37,6 +37,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential rsync unzip zstd coreutils
           sudo ln -sf /usr/bin/sha256sum /usr/bin/sha256
+          # Ubuntu 26.04 默认是 uutils install，OpenWrt SDK 需要 GNU install
+          if ! install --version 2>/dev/null | grep -q GNU; then
+            G=$(command -v gnuinstall || true)
+            if [ -z "$G" ]; then
+              echo "::error::未找到 GNU install（gnuinstall）"
+              exit 1
+            fi
+            mkdir -p "$HOME/gnubin"
+            ln -sf "$G" "$HOME/gnubin/install"
+            echo "$HOME/gnubin" >> "$GITHUB_PATH"
+            "$HOME/gnubin/install" --version | head -n1
+          fi
 
       - name: Cache OpenWrt SDK
         id: cache-sdk
