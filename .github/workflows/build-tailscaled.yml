@@ -32,6 +32,8 @@ env:
   BUILD_PLATFORMS: amd64 386 arm arm64 mips mipsle mips64 mips64le
   GO_BUILD_FLAGS: "-tags ts_include_cli -ldflags='-s -w'"
   DERP_BUILD_FLAGS: "-ldflags='-s -w'"
+  # 钉死 UPX，避免 8 个并行 job 同时打 GitHub API 被限额后版本号为空
+  UPX_VERSION: "5.3.1"
 
 jobs:
   resolve:
@@ -49,11 +51,38 @@ jobs:
           FORCE: ${{ github.event.inputs.force || 'false' }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          set -e
+          set -euo pipefail
+
+          github_api() {
+            local url="$1"
+            local attempt=1
+            local max=5
+            local body http
+            while [ "$attempt" -le "$max" ]; do
+              body="$(mktemp)"
+              http="$(curl -sS -o "$body" -w '%{http_code}' \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Accept: application/vnd.github+json" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "$url" || true)"
+              if [ "$http" = "200" ]; then
+                cat "$body"
+                rm -f "$body"
+                return 0
+              fi
+              echo "GitHub API ${url} 返回 HTTP ${http}，第 ${attempt}/${max} 次" >&2
+              rm -f "$body"
+              attempt=$((attempt + 1))
+              sleep $((attempt * 2))
+            done
+            echo "无法访问 GitHub API: ${url}" >&2
+            return 1
+          }
+
           if [ -n "$INPUT" ]; then
             TAG="$INPUT"
           else
-            TAG="$(curl -fsSL "https://api.github.com/repos/${{ env.REPO_OFFICIAL }}/releases/latest" | jq -r '.tag_name')"
+            TAG="$(github_api "https://api.github.com/repos/${REPO_OFFICIAL}/releases/latest" | jq -r '.tag_name')"
           fi
           [ -n "$TAG" ] && [ "$TAG" != "null" ] || { echo "无法获取 Tailscale 版本"; exit 1; }
           VER="${TAG#v}"
@@ -108,14 +137,18 @@ jobs:
         with:
           go-version: stable
 
-      - name: Install latest UPX
+      - name: Install UPX
         run: |
-          set -e
-          LATEST_UPX=$(curl -s https://api.github.com/repos/upx/upx/releases/latest | grep -oP '"tag_name": "v\K[0-9.]+' | head -n1)
-          echo "Latest UPX version: $LATEST_UPX"
-          curl -LO "https://github.com/upx/upx/releases/download/v${LATEST_UPX}/upx-${LATEST_UPX}-amd64_linux.tar.xz"
-          tar -xf "upx-${LATEST_UPX}-amd64_linux.tar.xz"
-          sudo cp "upx-${LATEST_UPX}-amd64_linux/upx" /usr/local/bin/
+          set -euo pipefail
+          UPX_VERSION="${UPX_VERSION}"
+          [ -n "$UPX_VERSION" ] || { echo "UPX_VERSION 为空"; exit 1; }
+          archive="upx-${UPX_VERSION}-amd64_linux.tar.xz"
+          url="https://github.com/upx/upx/releases/download/v${UPX_VERSION}/${archive}"
+          echo "安装 UPX ${UPX_VERSION}"
+          curl -fL --retry 5 --retry-delay 2 --retry-all-errors -o "$archive" "$url"
+          file "$archive" | grep -q 'XZ compressed' || { echo "UPX 下载内容不是 xz 包"; file "$archive"; exit 1; }
+          tar -xf "$archive"
+          sudo cp "upx-${UPX_VERSION}-amd64_linux/upx" /usr/local/bin/
           upx --version
 
       - name: Build tailscaled + derper (${{ matrix.arch }})
